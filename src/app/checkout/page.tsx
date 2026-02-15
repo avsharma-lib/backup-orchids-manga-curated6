@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { useCart } from '@/lib/cart-context';
 import { formatPrice } from '@/lib/manga-data';
-import { createOrder, getDeviceId } from '@/lib/supabase';
+import { createOrder, getDeviceId, getCoupon } from '@/lib/supabase';
 
 export default function CheckoutPage() {
   const { items, totalPrice, clearCart } = useCart();
@@ -19,14 +19,47 @@ export default function CheckoutPage() {
     address: '',
   });
 
+  // Coupon state
+  const [couponCode, setCouponCode] = useState('');
+  const [discountPercentage, setDiscountPercentage] = useState(0);
+  const [couponError, setCouponError] = useState('');
+  const [couponSuccess, setCouponSuccess] = useState('');
+  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
+
   const shippingCost = totalPrice >= 2000 ? 0 : 150;
-  const finalTotal = totalPrice + shippingCost;
+  const discountAmount = Math.round(totalPrice * (discountPercentage / 100));
+  const finalTotal = totalPrice + shippingCost - discountAmount;
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData(prev => ({
       ...prev,
       [e.target.name]: e.target.value
     }));
+  };
+
+  const handleApplyCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCouponError('');
+    setCouponSuccess('');
+
+    if (!couponCode) return;
+
+    setIsApplyingCoupon(true);
+    try {
+      const coupon = await getCoupon(couponCode.toUpperCase().trim());
+      if (coupon) {
+        setDiscountPercentage(coupon.discount_percentage);
+        setCouponSuccess(`Coupon applied! ${coupon.discount_percentage}% off`);
+      } else {
+        setDiscountPercentage(0);
+        setCouponError('Invalid coupon code');
+      }
+    } catch (error) {
+      console.error('Error applying coupon:', error);
+      setCouponError('Failed to apply coupon');
+    } finally {
+      setIsApplyingCoupon(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -55,6 +88,8 @@ export default function CheckoutPage() {
         items: orderItems,
         total_price: finalTotal,
         shipping_cost: shippingCost,
+        coupon_code: discountPercentage > 0 ? couponCode.toUpperCase().trim() : undefined,
+        discount_amount: discountAmount > 0 ? discountAmount : undefined,
       });
 
       clearCart();
@@ -297,6 +332,48 @@ export default function CheckoutPage() {
                   ))}
                 </div>
 
+                {/* Coupon Code */}
+                <div className="py-6 border-b border-[var(--mist)]">
+                  <label className="text-xs tracking-widest uppercase text-[var(--stone)] mb-2 block">
+                    Coupon Code
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={couponCode}
+                      onChange={e => setCouponCode(e.target.value)}
+                      placeholder="Enter code"
+                      className="flex-1 px-3 py-2 bg-transparent border border-[var(--mist)] focus:border-[var(--ink)] outline-none transition-colors text-sm uppercase"
+                      disabled={discountPercentage > 0}
+                    />
+                    {discountPercentage > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountPercentage(0);
+                          setCouponCode('');
+                          setCouponSuccess('');
+                          setCouponError('');
+                        }}
+                        className="px-4 py-2 bg-[var(--mist)] text-[var(--ink)] text-xs tracking-wider uppercase hover:bg-[var(--stone)] transition-colors"
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleApplyCoupon}
+                        disabled={isApplyingCoupon || !couponCode}
+                        className="px-4 py-2 bg-[var(--ink)] text-[var(--paper)] text-xs tracking-wider uppercase hover:bg-[var(--charcoal)] transition-colors disabled:opacity-50"
+                      >
+                        Apply
+                      </button>
+                    )}
+                  </div>
+                  {couponError && <p className="text-xs text-red-600 mt-2">{couponError}</p>}
+                  {couponSuccess && <p className="text-xs text-green-600 mt-2">{couponSuccess}</p>}
+                </div>
+
                 {/* Totals */}
                 <div className="space-y-4 py-6 border-b border-[var(--mist)]">
                   <div className="flex justify-between text-sm">
@@ -309,6 +386,12 @@ export default function CheckoutPage() {
                       {shippingCost === 0 ? 'Free' : formatPrice(shippingCost)}
                     </span>
                   </div>
+                  {discountPercentage > 0 && (
+                    <div className="flex justify-between text-sm text-green-700">
+                      <span>Discount ({discountPercentage}%)</span>
+                      <span>- {formatPrice(discountAmount)}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex justify-between py-6">
