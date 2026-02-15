@@ -40,6 +40,14 @@ export interface Order {
   shipping_cost: number;
   status?: string;
   created_at?: string;
+  coupon_code?: string;
+  discount_amount?: number;
+}
+
+export interface Coupon {
+  code: string;
+  discount_percentage: number;
+  created_at?: string;
 }
 
 export async function createOrder(order: Omit<Order, 'id' | 'created_at' | 'status'>) {
@@ -215,6 +223,63 @@ export async function deleteCustomBoxSet(id: string) {
   }
 }
 
+// ── Coupons CRUD ──
+
+export async function getCoupons(): Promise<Coupon[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('coupons')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) {
+    console.error('getCoupons error:', error.message);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getCoupon(code: string): Promise<Coupon | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('coupons')
+    .select('*')
+    .eq('code', code)
+    .single();
+
+  if (error) {
+    // If error is "Row not found", it's fine
+    if (error.code !== 'PGRST116') {
+      console.error('getCoupon error:', error.message);
+    }
+    return null;
+  }
+  return data;
+}
+
+export async function createCoupon(coupon: Omit<Coupon, 'created_at'>) {
+  const { data, error } = await supabase
+    .from('coupons')
+    .insert([coupon])
+    .select()
+    .single();
+  if (error) {
+    console.error('createCoupon error:', error.message);
+    throw error;
+  }
+  return data;
+}
+
+export async function deleteCoupon(code: string) {
+  const { error } = await supabase
+    .from('coupons')
+    .delete()
+    .eq('code', code);
+  if (error) {
+    console.error('deleteCoupon error:', error.message);
+    throw error;
+  }
+}
+
 // Initialize custom product tables (safe to call multiple times)
 export async function initCustomProductTables(): Promise<{ success: boolean; message: string }> {
   if (!supabase) return { success: false, message: 'Supabase not configured' };
@@ -276,4 +341,18 @@ CREATE POLICY "Allow all access to custom_manga" ON custom_manga FOR ALL USING (
 
 ALTER TABLE custom_boxsets ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Allow all access to custom_boxsets" ON custom_boxsets FOR ALL USING (true) WITH CHECK (true);
+
+-- Coupons table
+CREATE TABLE IF NOT EXISTS coupons (
+  code TEXT PRIMARY KEY,
+  discount_percentage NUMERIC NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE coupons ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow all access to coupons" ON coupons FOR ALL USING (true) WITH CHECK (true);
+
+-- Update orders table to include coupon info
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC DEFAULT 0;
 `;

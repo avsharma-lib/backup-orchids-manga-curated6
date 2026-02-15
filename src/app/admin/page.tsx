@@ -3,13 +3,13 @@
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { motion } from 'framer-motion';
-import { getAllOrders, updateOrderStatus, Order, addCustomManga, addCustomBoxSet, deleteCustomManga, deleteCustomBoxSet, CustomMangaRow, CustomBoxSetRow, getCustomManga, getCustomBoxSets, initCustomProductTables, INIT_SQL } from '@/lib/supabase';
+import { getAllOrders, updateOrderStatus, Order, addCustomManga, addCustomBoxSet, deleteCustomManga, deleteCustomBoxSet, CustomMangaRow, CustomBoxSetRow, getCustomManga, getCustomBoxSets, initCustomProductTables, INIT_SQL, getCoupons, createCoupon, deleteCoupon, Coupon } from '@/lib/supabase';
 import { formatPrice, genres as staticGenres } from '@/lib/manga-data';
 import { useProducts } from '@/lib/products-context';
 
 const ADMIN_CODES = ['ADMIN AARYAVEER', 'ADMIN SOHAM'];
 
-type AdminTab = 'orders' | 'add-manga' | 'add-boxset' | 'products' | 'setup';
+type AdminTab = 'orders' | 'add-manga' | 'add-boxset' | 'products' | 'coupons' | 'setup';
 
 export default function AdminPage() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -22,6 +22,7 @@ export default function AdminPage() {
   // Custom products lists for management
   const [customMangaList, setCustomMangaList] = useState<CustomMangaRow[]>([]);
   const [customBoxSetList, setCustomBoxSetList] = useState<CustomBoxSetRow[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
 
   useEffect(() => {
     const adminAccess = sessionStorage.getItem('admin-access');
@@ -29,6 +30,7 @@ export default function AdminPage() {
       setIsAuthorized(true);
       loadOrders();
       loadCustomProducts();
+      loadCoupons();
     } else {
       setLoading(false);
     }
@@ -52,6 +54,15 @@ export default function AdminPage() {
       setCustomBoxSetList(boxSets);
     } catch (error) {
       console.error('Failed to load custom products:', error);
+    }
+  };
+
+  const loadCoupons = async () => {
+    try {
+      const data = await getCoupons();
+      setCoupons(data);
+    } catch (error) {
+      console.error('Failed to load coupons:', error);
     }
   };
 
@@ -156,6 +167,7 @@ export default function AdminPage() {
               ['add-manga', 'Add Manga'],
               ['add-boxset', 'Add Box Set'],
               ['products', 'Manage Products'],
+              ['coupons', 'Coupons'],
               ['setup', 'DB Setup'],
             ] as [AdminTab, string][]).map(([tab, label]) => (
               <button
@@ -205,6 +217,12 @@ export default function AdminPage() {
           customBoxSets={customBoxSetList}
           onDeleteManga={handleDeleteManga}
           onDeleteBoxSet={handleDeleteBoxSet}
+        />
+      )}
+      {activeTab === 'coupons' && (
+        <CouponsTab
+          coupons={coupons}
+          refreshCoupons={loadCoupons}
         />
       )}
       {activeTab === 'setup' && <SetupTab />}
@@ -293,6 +311,12 @@ function OrdersTab({ orders, expandedOrder, setExpandedOrder, handleStatusChange
                               <span className="text-[var(--stone)]">Shipping</span>
                               <span className="text-[var(--ink)]">{order.shipping_cost === 0 ? 'Free' : formatPrice(order.shipping_cost)}</span>
                             </div>
+                            {order.discount_amount && order.discount_amount > 0 && (
+                              <div className="flex justify-between text-sm text-[var(--crimson)]">
+                                <span>Discount ({order.coupon_code})</span>
+                                <span>- {formatPrice(order.discount_amount)}</span>
+                              </div>
+                            )}
                             <div className="flex justify-between text-lg font-medium mt-2">
                               <span className="text-[var(--ink)]">Total</span>
                               <span className="text-[var(--ink)]">{formatPrice(order.total_price)}</span>
@@ -832,6 +856,117 @@ function ManageProductsTab({ customManga, customBoxSets, onDeleteManga, onDelete
       </section>
     );
 }
+// ── Coupons Tab ──
+function CouponsTab({ coupons, refreshCoupons }: { coupons: Coupon[], refreshCoupons: () => Promise<void> }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [code, setCode] = useState('');
+  const [percentage, setPercentage] = useState('');
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    if (!code || !percentage) {
+      setError('Please fill all fields');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await createCoupon({
+        code: code.toUpperCase().trim(),
+        discount_percentage: parseFloat(percentage)
+      });
+      setCode('');
+      setPercentage('');
+      await refreshCoupons();
+    } catch (err: any) {
+      setError(err.message || 'Failed to create coupon');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (code: string) => {
+    if (!confirm(`Delete coupon "${code}"?`)) return;
+    try {
+      await deleteCoupon(code);
+      await refreshCoupons();
+    } catch (err: any) {
+      console.error('Failed to delete coupon:', err);
+    }
+  };
+
+  return (
+    <section className="py-12">
+      <div className="mx-auto max-w-3xl px-6 lg:px-12">
+        <h2 className="text-2xl text-[var(--ink)] mb-8" style={{ fontFamily: 'var(--font-heading)' }}>Manage Coupons</h2>
+
+        {/* Create Coupon Form */}
+        <div className="bg-[var(--paper-warm)] p-6 border border-[var(--mist)] rounded mb-12">
+          <h3 className="text-lg text-[var(--ink)] mb-4" style={{ fontFamily: 'var(--font-heading)' }}>Create New Coupon</h3>
+          {error && <div className="mb-4 text-xs text-red-600">{error}</div>}
+          <form onSubmit={handleSubmit} className="flex gap-4 items-end">
+            <div className="flex-1">
+              <label className="block text-xs tracking-widest uppercase text-[var(--stone)] mb-2">Code</label>
+              <input
+                type="text"
+                value={code}
+                onChange={e => setCode(e.target.value)}
+                className="w-full px-4 py-2 border border-[var(--mist)] rounded bg-[var(--paper)] text-[var(--ink)] focus:border-[var(--ink)] outline-none uppercase"
+                placeholder="SAVE20"
+              />
+            </div>
+            <div className="w-32">
+              <label className="block text-xs tracking-widest uppercase text-[var(--stone)] mb-2">Discount %</label>
+              <input
+                type="number"
+                value={percentage}
+                onChange={e => setPercentage(e.target.value)}
+                className="w-full px-4 py-2 border border-[var(--mist)] rounded bg-[var(--paper)] text-[var(--ink)] focus:border-[var(--ink)] outline-none"
+                placeholder="20"
+                min="1"
+                max="100"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-6 py-2 bg-[var(--ink)] text-[var(--paper)] text-sm tracking-widest uppercase hover:bg-[var(--charcoal)] transition-colors disabled:opacity-50 h-[42px]"
+            >
+              {submitting ? 'Creating...' : 'Create'}
+            </button>
+          </form>
+        </div>
+
+        {/* Coupons List */}
+        <h3 className="text-lg text-[var(--ink)] mb-4" style={{ fontFamily: 'var(--font-heading)' }}>Active Coupons ({coupons.length})</h3>
+        {coupons.length === 0 ? (
+          <p className="text-sm text-[var(--stone)]">No coupons created yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {coupons.map(coupon => (
+              <div key={coupon.code} className="flex items-center justify-between p-4 bg-[var(--paper-warm)] border border-[var(--mist)] rounded">
+                <div>
+                  <p className="font-medium text-[var(--ink)]">{coupon.code}</p>
+                  <p className="text-xs text-[var(--stone)]">{coupon.discount_percentage}% Off</p>
+                </div>
+                <button
+                  onClick={() => handleDelete(coupon.code)}
+                  className="text-xs text-red-600 hover:text-red-800 underline"
+                >
+                  Delete
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // ── Setup Tab ──
 function SetupTab() {
   const [status, setStatus] = useState('');
@@ -854,8 +989,8 @@ function SetupTab() {
       <div className="mx-auto max-w-3xl px-6 lg:px-12">
         <h2 className="text-2xl text-[var(--ink)] mb-4" style={{ fontFamily: 'var(--font-heading)' }}>Database Setup</h2>
         <p className="text-sm text-[var(--stone)] mb-6">
-          Run the SQL below in your Supabase SQL editor to create the required tables for custom products.
-          This only needs to be done once. The existing orders table is not affected.
+          Run the SQL below in your Supabase SQL editor to create the required tables for custom products and coupons.
+          This only needs to be done once. The existing orders table is modified safely.
         </p>
 
         <button
